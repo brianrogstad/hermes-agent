@@ -101,11 +101,36 @@ def _get_prefix_stagger_seconds() -> float:
     )
 
 
+def _routine_child_limit() -> Optional[int]:
+    """delegation.routine_max_concurrent_children[<routine>] for a TeamRunner stage session, else None.
+
+    Keyed on the session's trusted occurrence markers (the stage, run and routine TeamRunner sends
+    through the proved-local client_env), so a chat session or another routine keeps the global cap.
+    """
+    from agent.session_client_env import session_env
+    if session_env("ROUTINE_TEAM_RUN") != "1" or not session_env("ROUTINE_TEAM_STAGE"):
+        return None
+    limits = _cfg().get("routine_max_concurrent_children")
+    routine = session_env("ROUTINE_TEAM_ROUTINE")
+    if not routine or not isinstance(limits, dict) or limits.get(routine) is None:
+        return None
+    try:
+        return max(1, int(limits[routine]))
+    except (TypeError, ValueError):
+        logger.warning("delegation.routine_max_concurrent_children[%r]=%r is not a valid integer; using "
+                       "delegation.max_concurrent_children", routine, limits[routine])
+        return None
+
+
 def _get_max_concurrent_children() -> int:
-    """delegation.max_concurrent_children > DELEGATION_MAX_CONCURRENT_CHILDREN env > 10.
+    """routine_max_concurrent_children[<routine>] (TeamRunner stages only) > delegation.max_concurrent_children >
+    DELEGATION_MAX_CONCURRENT_CHILDREN env > 10.
 
     Floor of 1 is the only bound enforced; there is no ceiling.
     """
+    scoped = _routine_child_limit()
+    if scoped is not None:
+        return scoped
     result = _knob(
         "max_concurrent_children", "DELEGATION_MAX_CONCURRENT_CHILDREN", lambda v: max(1, int(v)),
         _DEFAULT_MAX_CONCURRENT_CHILDREN,
