@@ -582,13 +582,42 @@ def _publish_conveniences(root: Path, out_dir: Path, names, *, create: bool = Tr
     return published
 
 
-def stage_launcher(name: str, repo_root: Path, out_dir: Path) -> Path | None:
-    """Publish one launcher bound to store Python, or refuse missing tools."""
+def _live_foreign_launcher(target: Path, store_python: Path) -> Path | None:
+    """The live interpreter *target* already execs when it sits outside *store_python*'s store."""
+    try:
+        if not (target.is_file() or target.is_symlink()):
+            return None
+        bound = _launcher_python(target)
+        if bound is None or bound == store_python or not bound.is_file():
+            return None
+        store = store_python.parents[2].resolve()  # <store>/<entry>/bin/python3
+        return None if any(parent.resolve() == store for parent in bound.parents) else bound
+    except (OSError, RuntimeError, ValueError, IndexError):
+        return None
+
+
+def stage_launcher(name: str, repo_root: Path, out_dir: Path, *, repin: bool = False) -> Path | None:
+    """Publish one launcher bound to store Python, or refuse missing tools.
+
+    A checkout's own launchers (``<repo>/.hermes/bin``) are shared by every
+    HERMES_HOME that borrows the checkout. Unless *repin* (the owning home's
+    publication), a launcher that already execs a live interpreter outside the
+    store being bound is left alone and None is returned: a test, a scratch
+    home or a second root must never repoint the real launcher at its own
+    Python, which dies with that home (fleet 2026-11-30: a fakehome store).
+    """
     repo_root = Path(repo_root)
     # A launcher outlives the process that writes it, so the inherited
     # runtime override must not displace the tree's own interpreter.
     store_python = resolve_store_python(repo_root, publication=True)
     if store_python is not None:
+        if not repin and not _is_windows():
+            try:
+                shared = Path(out_dir).resolve() == (repo_root / ".hermes" / "bin").resolve()
+            except OSError:
+                shared = False
+            if shared and _live_foreign_launcher(Path(out_dir) / name, store_python) is not None:
+                return None
         path = mint_launcher(name, repo_root, out_dir, store_python, None)
         if path is None:
             return None
@@ -850,7 +879,7 @@ def ensure_install_launchers(repo_root: Path, out_dir: Path) -> list[str]:
         if kept is not None:
             written.append(str(kept))
             continue
-        if (path := stage_launcher(name, root, local)) is not None:
+        if (path := stage_launcher(name, root, local, repin=owner)) is not None:
             written.append(str(path))
     if Path(out_dir).resolve() == local:
         return written
