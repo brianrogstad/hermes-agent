@@ -125,9 +125,14 @@ def resolve_store_python(repo_root: Path, *, publication: bool = False) -> Path 
     (#131745). It still supplies the store when the tree records none.
     """
     if publication:
-        own = _store_python(store_root(repo_root, honor_runtime_override=False))
+        # The store's real directory, never a path through a borrowed home: a
+        # scratch HOME whose .hermes links to the real one passes every
+        # ownership check (they resolve), then takes the link with it when it
+        # is deleted (fleet 2026-12-09: three crons exited 127).
+        own = _store_python(store_root(repo_root, honor_runtime_override=False).resolve())
         if own is not None:
             return own
+        return _store_python(store_root(repo_root).resolve())
     return _store_python(store_root(repo_root))
 
 
